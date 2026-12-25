@@ -1,23 +1,34 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
     View, Text, ScrollView, StyleSheet, TouchableOpacity, Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
-import { heroStock, watchlist, aiNewsItems } from '../data/mockData';
+import { dips, newsItems } from '../data/mockData';
+import { indicators } from '../logic/analysis';
+import { money } from '../logic/trading';
 import StockHeader from '../components/StockHeader';
 import StockChart from '../components/StockChart';
 import WatchlistItem from '../components/WatchlistItem';
 import NewsFeed from '../components/NewsFeed';
 
-export default function StocksScreen({ onOpenCoTrader, onShowToast, onDipPress, portfolio }) {
-    const stock = heroStock;
-    // Get AAPL holding from portfolio
-    const wsHolding = portfolio.find(h => h.ticker === 'AAPL');
+const WATCHLIST = ['AAPL', 'TSLA', 'MSFT', 'GOOGL'];
 
-    const openCoTrader = async () => {
-        if (Platform.OS !== 'web') await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        onOpenCoTrader(wsHolding);
+export default function StocksScreen({ quotes, ticker, holding, onSelect, onOpenCoTrader, onDipPress }) {
+    const stock = quotes[ticker];
+    const { high52, low52 } = indicators(stock);
+    // A stock opened from the portfolio joins the list while you're looking at it.
+    const list = WATCHLIST.includes(ticker) ? WATCHLIST : [...WATCHLIST, ticker];
+    const scroll = useRef(null);
+
+    const select = (next) => {
+        onSelect(next);
+        scroll.current?.scrollTo({ y: 0, animated: true });
+    };
+
+    const openCoTrader = () => {
+        if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onOpenCoTrader();
     };
 
     const now = new Date();
@@ -25,7 +36,7 @@ export default function StocksScreen({ onOpenCoTrader, onShowToast, onDipPress, 
 
     return (
         <View style={styles.container}>
-            <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}
+            <ScrollView ref={scroll} style={styles.scrollView} contentContainerStyle={styles.scrollContent}
                 bounces showsVerticalScrollIndicator={false}>
 
                 {/* Header */}
@@ -39,10 +50,10 @@ export default function StocksScreen({ onOpenCoTrader, onShowToast, onDipPress, 
 
                 {/* Holdings badge + Co-Trader button */}
                 <View style={styles.badgeRow}>
-                    {wsHolding && (
+                    {holding && (
                         <View style={styles.holdingBadge}>
                             <Text style={styles.holdingBadgeText}>
-                                {wsHolding.shares} shares · {wsHolding.position.toUpperCase()} · Avg ${wsHolding.avgCost.toFixed(2)}
+                                {holding.shares} shares · {holding.position.toUpperCase()} · Avg {money(holding.avgCost)}
                             </Text>
                         </View>
                     )}
@@ -53,18 +64,24 @@ export default function StocksScreen({ onOpenCoTrader, onShowToast, onDipPress, 
 
                 {/* Chart with dip markers */}
                 <StockChart
-                    data={stock.chartData}
-                    isPositive={stock.isPositive}
-                    dipMarkers={stock.dipMarkers}
-                    onDipPress={(dip) => onDipPress(dip)}
+                    key={ticker}
+                    quote={stock}
+                    dips={dips[ticker]}
+                    onDipPress={onDipPress}
                 />
 
                 {/* Stats */}
                 <View style={styles.statsRow}>
-                    <StatItem label="Open" value={`$${stock.open}`} />
-                    <StatItem label="High" value={`$${stock.dayHigh}`} />
-                    <StatItem label="Low" value={`$${stock.dayLow}`} />
+                    <StatItem label="Open" value={money(stock.open)} />
+                    <StatItem label="High" value={money(stock.dayHigh)} />
+                    <StatItem label="Low" value={money(stock.dayLow)} />
                     <StatItem label="Vol" value={stock.volume} />
+                </View>
+                <View style={styles.statsRow}>
+                    <StatItem label="P/E" value={stock.pe ?? 'None'} />
+                    <StatItem label="52W High" value={money(high52)} />
+                    <StatItem label="52W Low" value={money(low52)} />
+                    <StatItem label="Prev" value={money(stock.previousClose)} />
                 </View>
 
                 <View style={styles.sectionSeparator} />
@@ -72,16 +89,16 @@ export default function StocksScreen({ onOpenCoTrader, onShowToast, onDipPress, 
                 {/* Watchlist */}
                 <View style={styles.watchlistSection}>
                     <Text style={styles.watchlistTitle}>Watchlist</Text>
-                    {watchlist.map((item, index) => (
-                        <WatchlistItem key={item.ticker} item={item} isLast={index === watchlist.length - 1}
-                            onPress={() => onShowToast(`${item.ticker} · $${item.price.toFixed(2)} · ${item.isPositive ? '+' : ''}${item.changePercent.toFixed(2)}%`, 'info')} />
+                    {list.map((item, index) => (
+                        <WatchlistItem key={item} item={quotes[item]} isLast={index === list.length - 1}
+                            isSelected={item === ticker} onPress={() => select(item)} />
                     ))}
                 </View>
 
                 <View style={styles.sectionSeparator} />
 
-                {/* AI News */}
-                <NewsFeed items={aiNewsItems} onShowToast={onShowToast} />
+                {/* News */}
+                <NewsFeed title={`${ticker} News`} items={newsItems.filter((n) => n.ticker === ticker)} onSelect={select} />
 
                 <View style={{ height: 80 }} />
             </ScrollView>
@@ -119,7 +136,7 @@ const styles = StyleSheet.create({
     },
     coTraderLabel: { ...typography.subheadline, color: colors.systemBlue, fontWeight: '600' },
     statsRow: { flexDirection: 'row', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.md, justifyContent: 'space-between' },
-    statItem: { alignItems: 'center' },
+    statItem: { flex: 1, alignItems: 'center' },
     statLabel: { ...typography.caption2, color: colors.textTertiary, marginBottom: 3, textTransform: 'uppercase', letterSpacing: 0.5 },
     statValue: { ...typography.footnote, color: colors.textSecondary, fontWeight: '600' },
     sectionSeparator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.separator, marginHorizontal: spacing.lg, marginVertical: spacing.sm },

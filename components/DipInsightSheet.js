@@ -1,31 +1,25 @@
 import React, { useEffect, useRef } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TouchableWithoutFeedback,
-    Modal, Animated, Dimensions, Platform,
+    Modal, Animated, Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
-import { dipInsights } from '../data/mockData';
+import { dipRelevance } from '../logic/analysis';
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SHEET_HEIGHT = 320;
 
-export default function DipInsightSheet({ visible, onClose, dipIndex }) {
+export default function DipInsightSheet({ dip, quote, holding, onClose }) {
     const slideAnim = useRef(new Animated.Value(SHEET_HEIGHT)).current;
     const backdropAnim = useRef(new Animated.Value(0)).current;
 
-    // Find the matching insight
-    const insight = dipInsights.find(d => d.dipIndex === dipIndex) || dipInsights[0];
-
     useEffect(() => {
-        if (visible) {
-            if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            Animated.parallel([
-                Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
-                Animated.timing(backdropAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
-            ]).start();
-        }
-    }, [visible]);
+        if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        Animated.parallel([
+            Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
+            Animated.timing(backdropAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
+        ]).start();
+    }, []);
 
     const closeSheet = () => {
         Animated.parallel([
@@ -34,12 +28,10 @@ export default function DipInsightSheet({ visible, onClose, dipIndex }) {
         ]).start(() => onClose());
     };
 
-    if (!visible) return null;
-
     const Wrapper = Platform.OS === 'web' ? View : Modal;
     const wrapperProps = Platform.OS === 'web'
         ? { style: styles.webModalOverlay }
-        : { transparent: true, visible, animationType: 'none', statusBarTranslucent: true };
+        : { transparent: true, visible: true, animationType: 'none', statusBarTranslucent: true, onRequestClose: closeSheet };
 
     return (
         <Wrapper {...wrapperProps}>
@@ -53,20 +45,20 @@ export default function DipInsightSheet({ visible, onClose, dipIndex }) {
                 <View style={styles.content}>
                     {/* Verdict badge */}
                     <View style={styles.headerRow}>
-                        <View style={[styles.verdictBadge, { backgroundColor: insight.aiColor + '20' }]}>
-                            <View style={[styles.verdictDot, { backgroundColor: insight.aiColor }]} />
-                            <Text style={[styles.verdictText, { color: insight.aiColor }]}>{insight.aiVerdict}</Text>
+                        <View style={[styles.verdictBadge, { backgroundColor: dip.color + '20' }]}>
+                            <View style={[styles.verdictDot, { backgroundColor: dip.color }]} />
+                            <Text style={[styles.verdictText, { color: dip.color }]}>{dip.verdict}</Text>
                         </View>
                     </View>
 
                     {/* Headline */}
-                    <Text style={styles.headline}>{insight.headline}</Text>
-                    <Text style={styles.detail}>{insight.detail}</Text>
+                    <Text style={styles.headline}>{dip.headline}</Text>
+                    <Text style={styles.detail}>{dip.detail}</Text>
 
                     {/* AI recommendation */}
                     <View style={styles.recommendBox}>
-                        <Text style={styles.recommendLabel}>AI Recommendation for Your Portfolio</Text>
-                        <Text style={styles.recommendText}>{insight.relevance}</Text>
+                        <Text style={styles.recommendLabel}>What it means for you</Text>
+                        <Text style={styles.recommendText}>{dipRelevance(quote, holding)}</Text>
                     </View>
 
                     <TouchableOpacity activeOpacity={0.7} style={styles.dismissBtn} onPress={closeSheet}>

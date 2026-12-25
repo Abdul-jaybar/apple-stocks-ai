@@ -1,11 +1,13 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { colors, typography, spacing } from '../styles/theme';
+import { change, changePercent } from '../data/quotes';
 
 export default function StockHeader({ stock }) {
-    const changeColor = stock.isPositive ? colors.stockGreen : colors.stockRed;
-    const arrow = stock.isPositive ? '▲' : '▼';
-    const sign = stock.isPositive ? '+' : '';
+    const isPositive = change(stock) >= 0;
+    const changeColor = isPositive ? colors.stockGreen : colors.stockRed;
+    const arrow = isPositive ? '▲' : '▼';
+    const sign = isPositive ? '+' : '';
 
     return (
         <View style={styles.container}>
@@ -14,7 +16,7 @@ export default function StockHeader({ stock }) {
             <Text style={styles.price}>${stock.price.toFixed(2)}</Text>
             <View style={styles.changeRow}>
                 <Text style={[styles.changeText, { color: changeColor }]}>
-                    {arrow} {sign}{stock.change.toFixed(2)} ({sign}{stock.changePercent.toFixed(2)}%)
+                    {arrow} {sign}{change(stock).toFixed(2)} ({sign}{changePercent(stock).toFixed(2)}%)
                 </Text>
                 <Text style={styles.changeLabel}> Today</Text>
             </View>

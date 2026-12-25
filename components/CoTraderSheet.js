@@ -1,33 +1,24 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity, TouchableWithoutFeedback,
-    Modal, Animated, Dimensions, ScrollView, Platform, PanResponder, TextInput,
+    Modal, Animated, ScrollView, Platform, PanResponder, TextInput,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
-import { aiScenarios, deepStats, userProfile } from '../data/mockData';
+import { SCREEN_HEIGHT } from '../styles/frame';
+import { userProfile } from '../data/mockData';
+import { analyse } from '../logic/analysis';
+import { equity, money, suggestedShares, summary } from '../logic/trading';
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SHEET_HEIGHT = SCREEN_HEIGHT * 0.82;
 
-function ScenarioCard({ scenario, variant, onActionPress, holding }) {
+function ScenarioCard({ scenario, variant, label, sublabel, disabled, onPress }) {
     const isBull = variant === 'bull';
-    const [pressed, setPressed] = useState(false);
 
-    const handlePress = async () => {
-        if (Platform.OS !== 'web') await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        setPressed(true);
-        onActionPress(variant);
-        setTimeout(() => setPressed(false), 800);
+    const handlePress = () => {
+        if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        onPress();
     };
-
-    const actionLabel = isBull
-        ? (holding ? `Buy ${Math.min(50, Math.floor(15000 / (holding.currentPrice || 12)))} more shares` : 'Add to position')
-        : 'Hold & Set Price Alert';
-
-    const actionSub = isBull
-        ? `Dollar-cost average at $${(holding?.currentPrice || 12).toFixed(2)}`
-        : 'Monitor for further signals';
 
     return (
         <View style={[styles.scenarioCard, isBull ? styles.scenarioCardBull : styles.scenarioCardBear]}>
@@ -39,8 +30,9 @@ function ScenarioCard({ scenario, variant, onActionPress, holding }) {
                     </Text>
                 </View>
             </View>
-            {scenario.signals.map((signal, i) => (
-                <View key={i} style={styles.signalRow}>
+            {scenario.signals.length === 0 && <Text style={[styles.signalDetail, styles.signalRow]}>Nothing points this way right now.</Text>}
+            {scenario.signals.map((signal) => (
+                <View key={signal.label} style={styles.signalRow}>
                     <View style={styles.signalContent}>
                         <Text style={styles.signalLabel}>{signal.label}</Text>
                         <Text style={styles.signalDetail}>{signal.detail}</Text>
@@ -48,25 +40,69 @@ function ScenarioCard({ scenario, variant, onActionPress, holding }) {
                 </View>
             ))}
             <TouchableOpacity
-                activeOpacity={0.7} onPress={handlePress}
-                style={[styles.actionButton, isBull ? styles.actionPrimary : styles.actionSecondary, pressed && styles.actionPressed]}
+                activeOpacity={0.7} onPress={handlePress} disabled={disabled} accessibilityRole="button"
+                style={[styles.actionButton, isBull ? styles.actionPrimary : styles.actionSecondary, disabled && styles.actionDisabled]}
             >
-                <Text style={[styles.actionLabel, isBull ? styles.actionLabelPrimary : styles.actionLabelSecondary]}>
-                    {actionLabel}
-                </Text>
-                <Text style={[styles.actionSublabel, !isBull && { color: colors.textTertiary }]}>
-                    {pressed ? 'Order placed' : actionSub}
-                </Text>
+                <Text style={[styles.actionLabel, isBull ? styles.actionLabelPrimary : styles.actionLabelSecondary]}>{label}</Text>
+                <Text style={[styles.actionSublabel, !isBull && { color: colors.textTertiary }]}>{sublabel}</Text>
             </TouchableOpacity>
         </View>
     );
 }
 
-export default function CoTraderSheet({ visible, onClose, onBuy, onSell, holding }) {
+// A number box with quick picks, a confirm button and a way back.
+function AmountForm({ title, subtitle, placeholder, value, onChange, hint, picks, confirm, onConfirm, onBack }) {
+    return (
+        <View style={styles.sellConfirmBox}>
+            <Text style={styles.sellTitle}>{title}</Text>
+            <Text style={styles.sellSubtitle}>{subtitle}</Text>
+            <View style={styles.sellInputRow}>
+                <TextInput
+                    style={styles.sellInput} value={value} onChangeText={onChange} onSubmitEditing={onConfirm}
+                    placeholder={placeholder} placeholderTextColor={colors.textTertiary}
+                    keyboardType="numeric" accessibilityLabel={placeholder}
+                />
+                <Text style={styles.sellValue}>{hint}</Text>
+            </View>
+            <View style={styles.quickSellRow}>
+                {picks.map(([label, amount]) => (
+                    <TouchableOpacity key={label} style={styles.quickSellBtn} onPress={() => onChange(String(amount))} accessibilityRole="button">
+                        <Text style={styles.quickSellText}>{label}</Text>
+                    </TouchableOpacity>
+                ))}
+            </View>
+            <TouchableOpacity style={styles.confirmSellBtn} onPress={onConfirm} activeOpacity={0.7} accessibilityRole="button">
+                <Text style={styles.confirmSellText}>{confirm}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onBack} style={styles.cancelBtn} accessibilityRole="button">
+                <Text style={styles.cancelText}>Back to Analysis</Text>
+            </TouchableOpacity>
+        </View>
+    );
+}
+
+export default function CoTraderSheet({ quotes, account, ticker, startSelling, onClose, onBuy, onSell, onAddAlert }) {
     const slideAnim = useRef(new Animated.Value(SHEET_HEIGHT)).current;
     const backdropAnim = useRef(new Animated.Value(0)).current;
-    const [showSellConfirm, setShowSellConfirm] = useState(false);
-    const [sellShares, setSellShares] = useState('');
+    const [view, setView] = useState(startSelling ? 'sell' : 'analysis');
+    const [shares, setShares] = useState('');
+    const [target, setTarget] = useState('');
+
+    const quote = quotes[ticker];
+    const holding = account.holdings.find((h) => h.ticker === ticker);
+    const { total } = summary(account, quotes);
+    const { bull, bear } = analyse(quote, holding, total);
+    const isShort = holding?.position === 'short';
+    const suggested = suggestedShares(account, quotes, ticker);
+    const typedShares = Number(shares);
+    const typedTarget = Number(target);
+
+    const closeSheet = () => {
+        Animated.parallel([
+            Animated.timing(slideAnim, { toValue: SHEET_HEIGHT, duration: 250, useNativeDriver: true }),
+            Animated.timing(backdropAnim, { toValue: 0, duration: 250, useNativeDriver: true }),
+        ]).start(() => onClose());
+    };
 
     const panResponder = useRef(
         PanResponder.create({
@@ -81,53 +117,19 @@ export default function CoTraderSheet({ visible, onClose, onBuy, onSell, holding
     ).current;
 
     useEffect(() => {
-        if (visible) {
-            setShowSellConfirm(false);
-            setSellShares('');
-            Animated.parallel([
-                Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
-                Animated.timing(backdropAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
-            ]).start();
-        }
-    }, [visible]);
-
-    const closeSheet = () => {
         Animated.parallel([
-            Animated.timing(slideAnim, { toValue: SHEET_HEIGHT, duration: 250, useNativeDriver: true }),
-            Animated.timing(backdropAnim, { toValue: 0, duration: 250, useNativeDriver: true }),
-        ]).start(() => onClose());
-    };
+            Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
+            Animated.timing(backdropAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
+        ]).start();
+    }, []);
 
-    const handleBull = () => {
-        const buyShares = Math.min(50, Math.floor(15000 / (holding?.currentPrice || 12)));
-        if (onBuy) onBuy(holding?.ticker || 'WS', buyShares);
-        setTimeout(closeSheet, 800);
-    };
-
-    const handleBear = () => {
-        setShowSellConfirm(true);
-    };
-
-    const confirmSell = () => {
-        const num = parseInt(sellShares) || 0;
-        if (num > 0 && onSell) {
-            onSell(holding?.ticker || 'WS', num);
-            setTimeout(closeSheet, 800);
-        }
-    };
-
-    if (!visible) return null;
-
-    const ticker = holding?.ticker || 'WS';
-    const pos = holding?.position || 'long';
-    const alloc = holding
-        ? `${((holding.shares * holding.currentPrice) / (userProfile.totalCash + 80000) * 100).toFixed(0)}%`
-        : '20%';
+    // The sheet only closes when the order went through. If not, the message says why.
+    const place = (worked) => { if (worked) closeSheet(); };
 
     const Wrapper = Platform.OS === 'web' ? View : Modal;
     const wrapperProps = Platform.OS === 'web'
         ? { style: styles.webModalOverlay }
-        : { transparent: true, visible, animationType: 'none', statusBarTranslucent: true };
+        : { transparent: true, visible: true, animationType: 'none', statusBarTranslucent: true, onRequestClose: closeSheet };
 
     return (
         <Wrapper {...wrapperProps}>
@@ -136,7 +138,7 @@ export default function CoTraderSheet({ visible, onClose, onBuy, onSell, holding
             </TouchableWithoutFeedback>
             <Animated.View style={[styles.sheet, { transform: [{ translateY: slideAnim }], height: SHEET_HEIGHT }]} {...panResponder.panHandlers}>
                 <View style={styles.handleContainer}><View style={styles.handleBar} /></View>
-                <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false} bounces>
+                <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false} bounces keyboardShouldPersistTaps="handled">
                     <View style={styles.sheetHeader}>
                         <View style={styles.headerLeft}>
                             <Text style={styles.sheetTitle}>AI Co-Trader</Text>
@@ -147,52 +149,68 @@ export default function CoTraderSheet({ visible, onClose, onBuy, onSell, holding
                     </View>
                     <View style={styles.contextBar}>
                         <Text style={styles.contextText}>
-                            {ticker} · {alloc} of portfolio ·{' '}
-                            <Text style={{ color: pos === 'long' ? colors.stockGreen : colors.stockRed }}>{pos.toUpperCase()}</Text>
-                            {holding && ` · ${holding.shares} shares`}
+                            {ticker} · {money(quote.price)}
+                            {holding ? (
+                                <>
+                                    {` · ${((equity(holding, quote.price) / total) * 100).toFixed(0)}% of portfolio · `}
+                                    <Text style={{ color: isShort ? colors.stockRed : colors.stockGreen }}>{holding.position.toUpperCase()}</Text>
+                                    {` · ${holding.shares} shares`}
+                                </>
+                            ) : ' · Not in your portfolio'}
                         </Text>
                     </View>
 
-                    {!showSellConfirm ? (
+                    {view === 'analysis' && (
                         <>
-                            <ScenarioCard scenario={aiScenarios.bullCase} variant="bull" onActionPress={handleBull} holding={holding} />
-                            <ScenarioCard scenario={aiScenarios.bearCase} variant="bear" onActionPress={handleBear} holding={holding} />
+                            {isShort ? (
+                                <ScenarioCard scenario={bull} variant="bull" onPress={() => setView('sell')}
+                                    label="Cover your short" sublabel="A rising price costs you money" />
+                            ) : (
+                                <ScenarioCard scenario={bull} variant="bull" disabled={suggested === 0}
+                                    onPress={() => place(onBuy(ticker, suggested))}
+                                    label={suggested === 0 ? 'Not enough cash' : `Buy ${suggested} ${holding ? 'more ' : ''}${suggested === 1 ? 'share' : 'shares'}`}
+                                    sublabel={suggested === 0 ? `One share is ${money(quote.price)}` : `About ${money(suggested * quote.price)}, up to 10% of your portfolio`} />
+                            )}
+                            <ScenarioCard scenario={bear} variant="bear"
+                                onPress={() => { setTarget((quote.price * 0.95).toFixed(2)); setView('alert'); }}
+                                label={holding ? 'Hold & Set Price Alert' : 'Wait & Set Price Alert'} sublabel="Get told when it reaches a price" />
+                            {holding && !isShort && (
+                                <TouchableOpacity onPress={() => setView('sell')} style={styles.cancelBtn} accessibilityRole="button">
+                                    <Text style={styles.cancelText}>Sell shares</Text>
+                                </TouchableOpacity>
+                            )}
                         </>
-                    ) : (
-                        <View style={styles.sellConfirmBox}>
-                            <Text style={styles.sellTitle}>Sell / Reduce Position</Text>
-                            <Text style={styles.sellSubtitle}>You currently hold {holding?.shares || 0} shares of {ticker}</Text>
-                            <View style={styles.sellInputRow}>
-                                <TextInput
-                                    style={styles.sellInput}
-                                    value={sellShares}
-                                    onChangeText={setSellShares}
-                                    placeholder="Shares to sell"
-                                    placeholderTextColor={colors.textTertiary}
-                                    keyboardType="numeric"
-                                />
-                                <Text style={styles.sellValue}>
-                                    ≈ ${((parseInt(sellShares) || 0) * (holding?.currentPrice || 12)).toFixed(2)}
-                                </Text>
-                            </View>
-                            <View style={styles.quickSellRow}>
-                                {[10, 25, 50, 100].map(pct => (
-                                    <TouchableOpacity key={pct} style={styles.quickSellBtn}
-                                        onPress={() => setSellShares(String(Math.floor((holding?.shares || 0) * pct / 100)))}>
-                                        <Text style={styles.quickSellText}>{pct}%</Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-                            <TouchableOpacity style={styles.confirmSellBtn} onPress={confirmSell} activeOpacity={0.7}>
-                                <Text style={styles.confirmSellText}>Confirm Sell Order</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => setShowSellConfirm(false)} style={styles.cancelBtn}>
-                                <Text style={styles.cancelText}>Back to Analysis</Text>
-                            </TouchableOpacity>
-                        </View>
                     )}
 
-                    <Text style={styles.disclaimer}>AI analysis is for informational purposes only. Not financial advice.</Text>
+                    {view === 'sell' && holding && (
+                        <AmountForm
+                            title={isShort ? 'Cover Short' : 'Sell / Reduce Position'}
+                            subtitle={`You have ${holding.shares} shares of ${ticker} ${holding.position}`}
+                            placeholder={isShort ? 'Shares to cover' : 'Shares to sell'}
+                            value={shares} onChange={setShares}
+                            hint={`≈ ${money(typedShares > 0 ? equity({ ...holding, shares: typedShares }, quote.price) : 0)}`}
+                            picks={[10, 25, 50, 100].map((pct) => [`${pct}%`, Math.max(1, Math.floor((holding.shares * pct) / 100))])}
+                            confirm={isShort ? 'Confirm Cover Order' : 'Confirm Sell Order'}
+                            onConfirm={() => place(onSell(ticker, typedShares))}
+                            onBack={() => setView('analysis')}
+                        />
+                    )}
+
+                    {view === 'alert' && (
+                        <AmountForm
+                            title="Price Alert"
+                            subtitle={`${ticker} is at ${money(quote.price)}. Alerts work while the app is open.`}
+                            placeholder="Alert price"
+                            value={target} onChange={setTarget}
+                            hint={typedTarget > 0 ? `${typedTarget >= quote.price ? '+' : ''}${((typedTarget / quote.price - 1) * 100).toFixed(1)}%` : ''}
+                            picks={[-10, -5, 5, 10].map((pct) => [`${pct > 0 ? '+' : ''}${pct}%`, (quote.price * (1 + pct / 100)).toFixed(2)])}
+                            confirm="Set Alert"
+                            onConfirm={() => place(onAddAlert(ticker, typedTarget))}
+                            onBack={() => setView('analysis')}
+                        />
+                    )}
+
+                    <Text style={styles.disclaimer}>A demo with made-up prices and rule-based analysis. Not financial advice.</Text>
                     <View style={{ height: 40 }} />
                 </ScrollView>
             </Animated.View>
@@ -239,7 +257,7 @@ const styles = StyleSheet.create({
     actionButton: { marginTop: spacing.sm, paddingVertical: spacing.md, borderRadius: borderRadius.md, alignItems: 'center', minHeight: 50, justifyContent: 'center' },
     actionPrimary: { backgroundColor: colors.stockGreen },
     actionSecondary: { backgroundColor: colors.cardBackgroundElevated, borderWidth: 1, borderColor: colors.separator },
-    actionPressed: { opacity: 0.8 },
+    actionDisabled: { opacity: 0.5 },
     actionLabel: { ...typography.headline, marginBottom: 2 },
     actionLabelPrimary: { color: '#FFF' },
     actionLabelSecondary: { color: colors.textPrimary },

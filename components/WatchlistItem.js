@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
+import { change } from '../data/quotes';
 
 const SPARKLINE_WIDTH = 60;
 const SPARKLINE_HEIGHT = 28;
@@ -22,14 +23,13 @@ function buildSparklinePath(data) {
     return path;
 }
 
-export default function WatchlistItem({ item, isLast, onPress }) {
-    const changeColor = item.isPositive ? colors.stockGreen : colors.stockRed;
-    const changeBackground = item.isPositive ? colors.stockGreenDim : colors.stockRedDim;
-    const sign = item.isPositive ? '+' : '';
-    const sparklinePath = buildSparklinePath(item.sparkline);
+export default function WatchlistItem({ item, isLast, isSelected, onPress }) {
+    const changeColor = change(item) >= 0 ? colors.stockGreen : colors.stockRed;
+    const sparklinePath = buildSparklinePath(item.day.filter((_, i) => i % 4 === 0 || i === item.day.length - 1));
 
     return (
-        <TouchableOpacity activeOpacity={0.6} style={styles.container} onPress={onPress}>
+        <TouchableOpacity activeOpacity={0.6} style={[styles.container, isSelected && styles.selected]} onPress={onPress}
+            accessibilityRole="button" accessibilityState={{ selected: isSelected }}>
             <View style={styles.leftSection}>
                 <Text style={styles.ticker}>{item.ticker}</Text>
                 <Text style={styles.companyName} numberOfLines={1}>{item.name}</Text>
@@ -64,6 +64,9 @@ const styles = StyleSheet.create({
         paddingVertical: spacing.md,
         paddingHorizontal: spacing.lg,
         minHeight: 64,
+    },
+    selected: {
+        backgroundColor: colors.cardBackground,
     },
     leftSection: {
         flex: 1,

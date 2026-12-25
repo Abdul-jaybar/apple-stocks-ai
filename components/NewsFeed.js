@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
 
-function NewsCard({ item, onPress }) {
+function NewsCard({ item, onSelect }) {
+    const [open, setOpen] = useState(false);
     return (
-        <TouchableOpacity activeOpacity={0.6} style={styles.card} onPress={() => onPress && onPress(item)}>
+        <TouchableOpacity activeOpacity={0.6} style={styles.card} onPress={() => setOpen(!open)}
+            accessibilityRole="button" accessibilityState={{ expanded: open }}>
             <View style={styles.cardContent}>
                 <View style={styles.sourceRow}>
                     <View style={styles.sourceLeft}>
@@ -13,33 +15,28 @@ function NewsCard({ item, onPress }) {
                     <Text style={styles.timestamp}>{item.timestamp}</Text>
                 </View>
                 <Text style={styles.headline}>{item.headline}</Text>
-                <Text style={styles.summary} numberOfLines={3}>{item.summary}</Text>
-                {item.tag && (
-                    <View style={styles.tagRow}>
-                        <View style={styles.tag}>
-                            <Text style={styles.tagText}>{item.tag}</Text>
-                        </View>
-                    </View>
-                )}
+                <Text style={styles.summary} numberOfLines={open ? undefined : 2}>{item.summary}</Text>
+                <View style={styles.tagRow}>
+                    <TouchableOpacity style={styles.tag} onPress={() => onSelect(item.ticker)} accessibilityRole="button" accessibilityLabel={`Open ${item.ticker}`}>
+                        <Text style={styles.tagText}>{item.ticker}</Text>
+                    </TouchableOpacity>
+                </View>
             </View>
         </TouchableOpacity>
     );
 }
 
-export default function NewsFeed({ items, onShowToast }) {
-    const handlePress = (item) => {
-        if (onShowToast) onShowToast(`Reading: ${item.headline}`, 'info');
-    };
-
+export default function NewsFeed({ title, items, onSelect }) {
     return (
         <View style={styles.container}>
             <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Business News</Text>
+                <Text style={styles.sectionTitle}>{title}</Text>
             </View>
             <View style={styles.headerSeparator} />
+            {items.length === 0 && <Text style={[styles.summary, styles.card]}>Nothing right now.</Text>}
             {items.map((item, index) => (
                 <React.Fragment key={item.id}>
-                    <NewsCard item={item} onPress={handlePress} />
+                    <NewsCard item={item} onSelect={onSelect} />
                     {index < items.length - 1 && <View style={styles.separator} />}
                 </React.Fragment>
             ))}

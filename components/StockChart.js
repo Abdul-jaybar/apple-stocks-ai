@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Dimensions, TouchableOpacity, Platform } from 'react-native';
-import Svg, { Path, Defs, LinearGradient as SvgLinearGradient, Stop, Circle, Line, G } from 'react-native-svg';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import Svg, { Path, Defs, LinearGradient as SvgLinearGradient, Stop, Circle, Line } from 'react-native-svg';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
+import { SCREEN_WIDTH } from '../styles/frame';
+import { PERIODS, chartPoints } from '../data/quotes';
+import { money } from '../logic/trading';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const CHART_WIDTH = SCREEN_WIDTH - spacing.lg * 2;
 const CHART_HEIGHT = 200;
 const CHART_PADDING_TOP = 20;
 const CHART_PADDING_BOTTOM = 10;
-const TIME_PERIODS = ['1D', '1W', '1M', '3M', '6M', '1Y', 'ALL'];
+const TOOLTIP_WIDTH = 92;
 
 function buildPath(data, width, height) {
     if (!data || data.length === 0) return { linePath: '', areaPath: '' };
@@ -30,18 +33,16 @@ function buildPath(data, width, height) {
     return { linePath, areaPath };
 }
 
-export default function StockChart({ data, isPositive = false, dipMarkers = [], onDipPress, chartWidth }) {
-    const [selectedPeriod, setSelectedPeriod] = useState('1D');
+// Dips are marks on the 1D chart: [{ index, ... }]
+export default function StockChart({ quote, dips = [], onDipPress }) {
+    const [period, setPeriod] = useState('1D');
     const [touchData, setTouchData] = useState(null);
 
-    // If on Web and window is larger than a phone, lock the chart width to the demo iPhone frame (390px)
-    let maxSupportedWidth = SCREEN_WIDTH;
-    if (Platform.OS === 'web' && SCREEN_WIDTH > 430) {
-        maxSupportedWidth = 390;
-    }
-
-    const CHART_WIDTH = chartWidth || (maxSupportedWidth - spacing.lg * 2);
-    const lineColor = isPositive ? colors.stockGreen : colors.stockRed;
+    const data = chartPoints(quote, period);
+    // Today is measured from yesterday's close, longer periods from where the line starts.
+    const start = period === '1D' ? quote.previousClose : data[0];
+    const lineColor = quote.price >= start ? colors.stockGreen : colors.stockRed;
+    const dipMarkers = period === '1D' ? dips : [];
     const { linePath, areaPath } = buildPath(data, CHART_WIDTH, CHART_HEIGHT);
 
     const min = Math.min(...data);
@@ -56,7 +57,7 @@ export default function StockChart({ data, isPositive = false, dipMarkers = [], 
         const clampedIndex = Math.max(0, Math.min(data.length - 1, index));
         const pointX = clampedIndex * stepX;
         const pointY = scaleY(data[clampedIndex]);
-        setTouchData({ x: pointX, y: pointY, price: data[clampedIndex], index: clampedIndex });
+        setTouchData({ x: pointX, y: pointY, price: data[clampedIndex] });
     };
 
     return (
@@ -68,6 +69,7 @@ export default function StockChart({ data, isPositive = false, dipMarkers = [], 
                 onResponderGrant={handleTouch}
                 onResponderMove={handleTouch}
                 onResponderRelease={() => setTouchData(null)}
+                onResponderTerminate={() => setTouchData(null)}
             >
                 <Svg width={CHART_WIDTH} height={CHART_HEIGHT}>
                     <Defs>
@@ -90,12 +92,11 @@ export default function StockChart({ data, isPositive = false, dipMarkers = [], 
                 </Svg>
 
                 {/* Dip markers - pulsing dots rendered as Views over the SVG */}
-                {dipMarkers.map((dip, i) => {
-                    if (dip.index >= data.length) return null;
+                {dipMarkers.map((dip) => {
                     const dx = dip.index * stepX;
                     const dy = scaleY(data[dip.index]);
                     return (
-                        <View key={`marker-${i}`} style={[styles.dipMarkerGlow, { left: dx - 12, top: dy - 12 }]} pointerEvents="none">
+                        <View key={`marker-${dip.index}`} style={[styles.dipMarkerGlow, { left: dx - 12, top: dy - 12 }]} pointerEvents="none">
                             <View style={styles.dipMarkerInner}>
                                 <View style={styles.dipMarkerCore} />
                             </View>
@@ -103,42 +104,35 @@ export default function StockChart({ data, isPositive = false, dipMarkers = [], 
                     );
                 })}
 
-                {/* Tappable dip marker overlays */}
-                {dipMarkers.map((dip, i) => {
-                    if (dip.index >= data.length) return null;
-                    const dx = dip.index * stepX;
-                    const dy = scaleY(data[dip.index]);
-                    return (
-                        <TouchableOpacity
-                            key={`tap-${i}`}
-                            activeOpacity={0.6}
-                            onPress={() => onDipPress && onDipPress(dip, i)}
-                            style={[
-                                styles.dipTouchTarget,
-                                {
-                                    left: dx - 22,
-                                    top: dy - 22,
-                                    position: 'absolute',
-                                    zIndex: 100,
-                                    elevation: 10
-                                }
-                            ]}
-                        >
-                        </TouchableOpacity>
-                    );
-                })}
+                {dipMarkers.map((dip) => (
+                    <TouchableOpacity
+                        key={`tap-${dip.index}`}
+                        activeOpacity={0.6}
+                        onPress={() => onDipPress(dip)}
+                        accessibilityRole="button"
+                        accessibilityLabel={dip.headline}
+                        style={[styles.dipTouchTarget, { left: dip.index * stepX - 22, top: scaleY(data[dip.index]) - 22 }]}
+                    />
+                ))}
 
+                {touchData && (
+                    <View pointerEvents="none" style={[styles.tooltip, { left: Math.max(0, Math.min(CHART_WIDTH - TOOLTIP_WIDTH, touchData.x - TOOLTIP_WIDTH / 2)) }]}>
+                        <Text style={styles.tooltipText}>{money(touchData.price)}</Text>
+                    </View>
+                )}
             </View>
 
             {/* Time period selector */}
             <View style={styles.periodRow}>
-                {TIME_PERIODS.map((period) => (
+                {PERIODS.map((name) => (
                     <TouchableOpacity
-                        key={period}
-                        onPress={() => setSelectedPeriod(period)}
-                        style={[styles.periodButton, selectedPeriod === period && styles.periodButtonActive]}
+                        key={name}
+                        onPress={() => setPeriod(name)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: period === name }}
+                        style={[styles.periodButton, period === name && styles.periodButtonActive]}
                     >
-                        <Text style={[styles.periodText, selectedPeriod === period && styles.periodTextActive]}>{period}</Text>
+                        <Text style={[styles.periodText, period === name && styles.periodTextActive]}>{name}</Text>
                     </TouchableOpacity>
                 ))}
             </View>
@@ -150,7 +144,7 @@ const styles = StyleSheet.create({
     container: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
     chartContainer: { height: CHART_HEIGHT, position: 'relative', zIndex: 1 },
     tooltip: {
-        position: 'absolute', top: -30,
+        position: 'absolute', top: -16, width: TOOLTIP_WIDTH, alignItems: 'center',
         backgroundColor: colors.cardBackgroundElevated,
         paddingHorizontal: spacing.sm, paddingVertical: spacing.xs,
         borderRadius: borderRadius.sm,
@@ -159,7 +153,7 @@ const styles = StyleSheet.create({
     tooltipText: { ...typography.caption1, color: colors.textPrimary, fontWeight: '600' },
     dipTouchTarget: {
         position: 'absolute', width: 44, height: 44,
-        justifyContent: 'center', alignItems: 'center', zIndex: 10,
+        zIndex: 100, elevation: 10,
     },
     dipMarkerGlow: {
         position: 'absolute', width: 24, height: 24, borderRadius: 12,

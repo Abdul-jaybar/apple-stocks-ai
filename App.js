@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Platform, Dimensions } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, Platform } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import StocksScreen from './screens/StocksScreen';
 import PortfolioScreen from './screens/PortfolioScreen';
@@ -7,117 +7,31 @@ import NewsScreen from './screens/NewsScreen';
 import CoTraderSheet from './components/CoTraderSheet';
 import DipInsightSheet from './components/DipInsightSheet';
 import Toast from './components/Toast';
-import { initialPortfolio, userProfile, heroStock } from './data/mockData';
-import { colors, typography, spacing, borderRadius } from './styles/theme';
+import useDemo from './logic/useDemo';
+import { colors, typography } from './styles/theme';
+import { FRAMED, PHONE_HEIGHT, PHONE_WIDTH } from './styles/frame';
 
-const { width: WINDOW_WIDTH } = Dimensions.get('window');
-const IPHONE_WIDTH = 390;
-const IPHONE_HEIGHT = 844;
+const TABS = [['stocks', 'Stocks'], ['portfolio', 'Portfolio'], ['news', 'News']];
 
 export default function App() {
-  // app state
   const [activeTab, setActiveTab] = useState('stocks');
-  const [portfolio, setPortfolio] = useState(initialPortfolio);
-  const [cash, setCash] = useState(userProfile.totalCash);
+  const [selected, setSelected] = useState('AAPL');
+  // The co-trader sheet: which stock, and whether it opens on the sell form.
+  const [sheet, setSheet] = useState(null);
+  const [dip, setDip] = useState(null);
 
-  // Sheets
-  const [coTraderVisible, setCoTraderVisible] = useState(false);
-  const [coTraderHolding, setCoTraderHolding] = useState(null);
-  const [dipSheetVisible, setDipSheetVisible] = useState(false);
-  const [dipSheetIndex, setDipSheetIndex] = useState(null);
-
-  // Toast
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' });
+  const showToast = useCallback((message, type = 'success') => setToast({ visible: true, message, type }), []);
+  const hideToast = useCallback(() => setToast((prev) => ({ ...prev, visible: false })), []);
 
-  // toast
-  const showToast = useCallback((message, type = 'success') => {
-    setToast({ visible: true, message, type });
-  }, []);
+  const demo = useDemo(showToast);
+  const { quotes, account, alerts } = demo;
+  const holdingOf = (ticker) => account.holdings.find((h) => h.ticker === ticker);
 
-  // co-trader
-  const openCoTrader = useCallback((holding) => {
-    const h = holding || portfolio.find(p => p.ticker === 'AAPL');
-    setCoTraderHolding(h || null);
-    setCoTraderVisible(true);
-  }, [portfolio]);
-
-  // buy
-  const handleBuy = useCallback((ticker, shares) => {
-    const price = ticker === 'AAPL' ? heroStock.price : 100;
-    const cost = shares * price;
-
-    if (cost > cash) {
-      showToast(`Insufficient cash ($${cash.toFixed(0)} available)`, 'error');
-      return;
-    }
-
-    setPortfolio(prev => {
-      const existing = prev.find(h => h.ticker === ticker);
-      if (existing) {
-        return prev.map(h => {
-          if (h.ticker === ticker) {
-            const newShares = h.shares + shares;
-            const newAvgCost = ((h.shares * h.avgCost) + (shares * price)) / newShares;
-            return { ...h, shares: newShares, avgCost: parseFloat(newAvgCost.toFixed(2)) };
-          }
-          return h;
-        });
-      }
-      return [...prev, {
-        id: String(Date.now()),
-        ticker, name: 'Apple Inc.', shares, avgCost: price,
-        currentPrice: price, position: 'long', holdingSince: 'Today',
-        targetPrice: price * 1.3, stopLoss: price * 0.85,
-      }];
-    });
-    setCash(prev => parseFloat((prev - cost).toFixed(2)));
-    showToast(`Bought ${shares} shares of ${ticker} at $${price.toFixed(2)}`, 'success');
-  }, [cash, showToast]);
-
-  // sell
-  const handleSell = useCallback((ticker, shares) => {
-    const holding = portfolio.find(h => h.ticker === ticker);
-    if (!holding || shares > holding.shares) {
-      showToast('Invalid sell order', 'error');
-      return;
-    }
-
-    const price = holding.currentPrice;
-    const revenue = shares * price;
-
-    setPortfolio(prev => {
-      if (shares >= holding.shares) {
-        return prev.filter(h => h.ticker !== ticker);
-      }
-      return prev.map(h => {
-        if (h.ticker === ticker) return { ...h, shares: h.shares - shares };
-        return h;
-      });
-    });
-    setCash(prev => parseFloat((prev + revenue).toFixed(2)));
-
-    if (shares >= holding.shares) {
-      showToast(`Closed ${ticker} position, $${revenue.toFixed(2)} received`, 'warning');
-    } else {
-      showToast(`Sold ${shares} shares of ${ticker} for $${revenue.toFixed(2)}`, 'success');
-    }
-  }, [portfolio, showToast]);
-
-  // dip insight
-  const handleDipPress = useCallback((dip) => {
-    setDipSheetIndex(dip.index);
-    setDipSheetVisible(true);
-  }, []);
-
-  // portfolio actions
-  const handlePortfolioAnalyze = useCallback((holding) => {
-    openCoTrader(holding);
-  }, [openCoTrader]);
-
-  const handlePortfolioSell = useCallback((holding) => {
-    setCoTraderHolding(holding);
-    setCoTraderVisible(true);
-  }, []);
+  const openStock = (ticker) => {
+    setSelected(ticker);
+    setActiveTab('stocks');
+  };
 
   const appContent = (
     <View style={styles.appContainer}>
@@ -125,57 +39,61 @@ export default function App() {
         <View style={styles.screenContainer}>
           {activeTab === 'stocks' ? (
             <StocksScreen
-              portfolio={portfolio}
-              onOpenCoTrader={openCoTrader}
-              onShowToast={showToast}
-              onDipPress={handleDipPress}
+              quotes={quotes}
+              ticker={selected}
+              holding={holdingOf(selected)}
+              onSelect={openStock}
+              onOpenCoTrader={() => setSheet({ ticker: selected })}
+              onDipPress={setDip}
             />
           ) : activeTab === 'portfolio' ? (
             <PortfolioScreen
-              portfolio={portfolio}
-              cash={cash}
-              onAnalyze={handlePortfolioAnalyze}
-              onSell={handlePortfolioSell}
+              quotes={quotes}
+              account={account}
+              alerts={alerts}
+              onOpen={openStock}
+              onAnalyze={(ticker) => setSheet({ ticker })}
+              onSell={(ticker) => setSheet({ ticker, selling: true })}
+              onRemoveAlert={demo.removeAlert}
+              onReset={demo.reset}
             />
           ) : (
-            <NewsScreen onShowToast={showToast} />
+            <NewsScreen holdings={account.holdings} onSelect={openStock} />
           )}
         </View>
         <View style={styles.tabBar}>
-          <TouchableOpacity style={styles.tab} onPress={() => setActiveTab('stocks')} activeOpacity={0.6}>
-            <Text style={[styles.tabLabel, activeTab === 'stocks' && styles.tabLabelActive]}>Stocks</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.tab} onPress={() => setActiveTab('portfolio')} activeOpacity={0.6}>
-            <Text style={[styles.tabLabel, activeTab === 'portfolio' && styles.tabLabelActive]}>Portfolio</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.tab} onPress={() => setActiveTab('news')} activeOpacity={0.6}>
-            <Text style={[styles.tabLabel, activeTab === 'news' && styles.tabLabelActive]}>News</Text>
-          </TouchableOpacity>
+          {TABS.map(([key, label]) => (
+            <TouchableOpacity
+              key={key} style={styles.tab} onPress={() => setActiveTab(key)} activeOpacity={0.6}
+              accessibilityRole="tab" accessibilityState={{ selected: activeTab === key }}
+            >
+              <Text style={[styles.tabLabel, activeTab === key && styles.tabLabelActive]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
       </SafeAreaView>
-      <CoTraderSheet
-        visible={coTraderVisible}
-        onClose={() => setCoTraderVisible(false)}
-        onBuy={handleBuy}
-        onSell={handleSell}
-        holding={coTraderHolding}
-      />
-      <DipInsightSheet
-        visible={dipSheetVisible}
-        onClose={() => setDipSheetVisible(false)}
-        dipIndex={dipSheetIndex}
-      />
-      <Toast
-        message={toast.message}
-        type={toast.type}
-        visible={toast.visible}
-        onHide={() => setToast(prev => ({ ...prev, visible: false }))}
-      />
+      {sheet && (
+        <CoTraderSheet
+          key={sheet.ticker}
+          quotes={quotes}
+          account={account}
+          ticker={sheet.ticker}
+          startSelling={sheet.selling}
+          onClose={() => setSheet(null)}
+          onBuy={demo.buy}
+          onSell={demo.sell}
+          onAddAlert={demo.addAlert}
+        />
+      )}
+      {dip && (
+        <DipInsightSheet dip={dip} quote={quotes[selected]} holding={holdingOf(selected)} onClose={() => setDip(null)} />
+      )}
+      <Toast message={toast.message} type={toast.type} visible={toast.visible} onHide={hideToast} />
     </View>
   );
 
   // On web, wrap in iPhone frame for demo presentation
-  if (Platform.OS === 'web' && WINDOW_WIDTH > IPHONE_WIDTH + 40) {
+  if (FRAMED) {
     return (
       <SafeAreaProvider>
         <View style={styles.webBackground}>
@@ -205,8 +123,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   iphoneFrame: {
-    width: IPHONE_WIDTH,
-    height: IPHONE_HEIGHT,
+    width: PHONE_WIDTH,
+    height: PHONE_HEIGHT,
     borderRadius: 44,
     borderWidth: 3,
     borderColor: '#333',

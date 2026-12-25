@@ -1,20 +1,18 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
+import { costBasis, equity, money, profit, summary } from '../logic/trading';
 
-function HoldingCard({ holding, onAnalyze, onSell }) {
+function HoldingCard({ holding, quote, onOpen, onAnalyze, onSell }) {
     const isLong = holding.position === 'long';
-    const marketValue = holding.shares * holding.currentPrice;
-    const costBasis = holding.shares * holding.avgCost;
-    const totalReturn = marketValue - costBasis;
-    const totalReturnPct = (totalReturn / costBasis) * 100;
-    const isProfit = isLong ? totalReturn > 0 : totalReturn < 0;
-    const displayReturn = isLong ? totalReturn : -totalReturn;
-    const displayReturnPct = isLong ? totalReturnPct : -totalReturnPct;
+    const gain = profit(holding, quote.price);
+    const gainPercent = (gain / costBasis(holding)) * 100;
+    const isProfit = gain >= 0;
+    const sign = isProfit ? '+' : '';
 
     return (
         <View style={styles.holdingCard}>
-            <View style={styles.holdingHeader}>
+            <TouchableOpacity activeOpacity={0.7} style={styles.holdingHeader} onPress={onOpen} accessibilityRole="button">
                 <View style={styles.holdingLeft}>
                     <View style={styles.tickerRow}>
                         <Text style={styles.holdingTicker}>{holding.ticker}</Text>
@@ -24,28 +22,28 @@ function HoldingCard({ holding, onAnalyze, onSell }) {
                             </Text>
                         </View>
                     </View>
-                    <Text style={styles.holdingName}>{holding.name}</Text>
+                    <Text style={styles.holdingName}>{quote.name}</Text>
                 </View>
                 <View style={styles.holdingRight}>
-                    <Text style={styles.holdingPrice}>${holding.currentPrice.toFixed(2)}</Text>
+                    <Text style={styles.holdingPrice}>{money(quote.price)}</Text>
                     <Text style={[styles.holdingReturn, { color: isProfit ? colors.stockGreen : colors.stockRed }]}>
-                        {isProfit ? '+' : ''}{displayReturn.toFixed(2)} ({isProfit ? '+' : ''}{displayReturnPct.toFixed(1)}%)
+                        {sign}{money(gain)} ({sign}{gainPercent.toFixed(1)}%)
                     </Text>
                 </View>
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.statsGrid}>
                 <View style={styles.statBox}><Text style={styles.statBoxLabel}>Shares</Text><Text style={styles.statBoxValue}>{holding.shares}</Text></View>
-                <View style={styles.statBox}><Text style={styles.statBoxLabel}>Avg Cost</Text><Text style={styles.statBoxValue}>${holding.avgCost.toFixed(2)}</Text></View>
-                <View style={styles.statBox}><Text style={styles.statBoxLabel}>Mkt Value</Text><Text style={styles.statBoxValue}>${(marketValue / 1000).toFixed(1)}K</Text></View>
-                <View style={styles.statBox}><Text style={styles.statBoxLabel}>Since</Text><Text style={styles.statBoxValue}>{holding.holdingSince}</Text></View>
+                <View style={styles.statBox}><Text style={styles.statBoxLabel}>Avg Cost</Text><Text style={styles.statBoxValue}>{money(holding.avgCost)}</Text></View>
+                <View style={styles.statBox}><Text style={styles.statBoxLabel}>Value</Text><Text style={styles.statBoxValue}>${(equity(holding, quote.price) / 1000).toFixed(1)}K</Text></View>
+                <View style={styles.statBox}><Text style={styles.statBoxLabel}>Since</Text><Text style={styles.statBoxValue}>{holding.since}</Text></View>
             </View>
 
             <View style={styles.actionRow}>
-                <TouchableOpacity activeOpacity={0.7} style={[styles.holdingActionBtn, styles.holdingActionSecondary]} onPress={() => onAnalyze(holding)}>
+                <TouchableOpacity activeOpacity={0.7} style={[styles.holdingActionBtn, styles.holdingActionSecondary]} onPress={onAnalyze}>
                     <Text style={styles.holdingActionText}>AI Analysis</Text>
                 </TouchableOpacity>
-                <TouchableOpacity activeOpacity={0.7} style={[styles.holdingActionBtn, styles.holdingActionRed]} onPress={() => onSell(holding)}>
+                <TouchableOpacity activeOpacity={0.7} style={[styles.holdingActionBtn, styles.holdingActionRed]} onPress={onSell}>
                     <Text style={styles.holdingActionTextWhite}>{isLong ? 'Sell' : 'Cover'}</Text>
                 </TouchableOpacity>
             </View>
@@ -53,12 +51,10 @@ function HoldingCard({ holding, onAnalyze, onSell }) {
     );
 }
 
-export default function PortfolioScreen({ portfolio, cash, onAnalyze, onSell }) {
-    const totalMarketValue = portfolio.reduce((sum, h) => sum + h.shares * h.currentPrice, 0);
-    const totalCostBasis = portfolio.reduce((sum, h) => sum + h.shares * h.avgCost, 0);
-    const totalPL = totalMarketValue - totalCostBasis;
-    const totalPLPct = totalCostBasis > 0 ? (totalPL / totalCostBasis) * 100 : 0;
-    const totalPortfolioValue = totalMarketValue + cash;
+export default function PortfolioScreen({ quotes, account, alerts, onOpen, onAnalyze, onSell, onRemoveAlert, onReset }) {
+    const { holdings: portfolio, cash } = account;
+    const { total, gain, gainPercent } = summary(account, quotes);
+    const sign = gain >= 0 ? '+' : '';
     const longCount = portfolio.filter(h => h.position === 'long').length;
     const shortCount = portfolio.filter(h => h.position === 'short').length;
 
@@ -68,12 +64,12 @@ export default function PortfolioScreen({ portfolio, cash, onAnalyze, onSell }) 
 
             <View style={styles.summaryCard}>
                 <Text style={styles.summaryLabel}>Total Portfolio Value</Text>
-                <Text style={styles.summaryValue}>${totalPortfolioValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Text>
+                <Text style={styles.summaryValue}>{money(total)}</Text>
                 <View style={styles.summaryRow}>
-                    <Text style={[styles.summaryPL, { color: totalPL >= 0 ? colors.stockGreen : colors.stockRed }]}>
-                        {totalPL >= 0 ? '+' : ''}${totalPL.toFixed(2)} ({totalPL >= 0 ? '+' : ''}{totalPLPct.toFixed(1)}%)
+                    <Text style={[styles.summaryPL, { color: gain >= 0 ? colors.stockGreen : colors.stockRed }]}>
+                        {sign}{money(gain)} ({sign}{gainPercent.toFixed(1)}%)
                     </Text>
-                    <Text style={styles.summaryToday}> All Time</Text>
+                    <Text style={styles.summaryToday}> on what you hold</Text>
                 </View>
                 <View style={styles.breakdownRow}>
                     <View style={styles.breakdownItem}>
@@ -86,21 +82,49 @@ export default function PortfolioScreen({ portfolio, cash, onAnalyze, onSell }) 
                     </View>
                     <View style={styles.breakdownItem}>
                         <View style={[styles.breakdownDot, { backgroundColor: colors.textTertiary }]} />
-                        <Text style={styles.breakdownText}>${cash.toLocaleString('en-US', { minimumFractionDigits: 0 })} Cash</Text>
+                        <Text style={styles.breakdownText}>{money(cash)} Cash</Text>
                     </View>
                 </View>
             </View>
 
             <Text style={styles.sectionTitle}>Holdings</Text>
             {portfolio.map((h) => (
-                <HoldingCard key={h.id} holding={h} onAnalyze={onAnalyze} onSell={onSell} />
+                <HoldingCard
+                    key={h.ticker} holding={h} quote={quotes[h.ticker]}
+                    onOpen={() => onOpen(h.ticker)} onAnalyze={() => onAnalyze(h.ticker)} onSell={() => onSell(h.ticker)}
+                />
             ))}
+            {portfolio.length === 0 && <Text style={styles.emptyText}>Nothing here yet. Open a stock and ask the co-trader.</Text>}
+
+            {alerts.length > 0 && <Text style={styles.sectionTitle}>Price Alerts</Text>}
+            {alerts.map((a) => (
+                <View key={a.id} style={styles.alertRow}>
+                    <Text style={styles.alertText}>{a.ticker} {a.direction} {money(a.target)}</Text>
+                    <TouchableOpacity onPress={() => onRemoveAlert(a.id)} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Remove ${a.ticker} alert`}>
+                        <Text style={styles.alertRemove}>Remove</Text>
+                    </TouchableOpacity>
+                </View>
+            ))}
+
+            <TouchableOpacity onPress={onReset} style={styles.resetButton} accessibilityRole="button">
+                <Text style={styles.resetText}>Start the demo over</Text>
+            </TouchableOpacity>
             <View style={{ height: 80 }} />
         </ScrollView>
     );
 }
 
 const styles = StyleSheet.create({
+    emptyText: { ...typography.subheadline, color: colors.textSecondary, marginBottom: spacing.md },
+    alertRow: {
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        backgroundColor: colors.cardBackground, borderRadius: borderRadius.md,
+        marginBottom: spacing.sm, padding: spacing.lg,
+    },
+    alertText: { ...typography.subheadline, color: colors.textPrimary, fontWeight: '600' },
+    alertRemove: { ...typography.subheadline, color: colors.stockRed },
+    resetButton: { alignItems: 'center', padding: spacing.lg, marginTop: spacing.md },
+    resetText: { ...typography.subheadline, color: colors.textSecondary },
     container: { flex: 1, backgroundColor: colors.background },
     scrollContent: { paddingTop: 16, paddingHorizontal: spacing.lg },
     screenTitle: { ...typography.largeTitle, color: colors.textPrimary, marginBottom: spacing.lg },

@@ -1,11 +1,12 @@
 import React from 'react';
 import { View, Text, ScrollView, StyleSheet, Platform } from 'react-native';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
-import { userProfile } from '../data/mockData';
+import { newsItems, userProfile } from '../data/mockData';
 import NewsFeed from '../components/NewsFeed';
 
-export default function NewsScreen({ onShowToast }) {
-    const { aiNewsItems } = require('../data/mockData');
+// Signal is news about something you hold that could change your mind. The rest is noise.
+export default function NewsScreen({ holdings, onSelect }) {
+    const isSignal = (item) => item.signal && holdings.some((h) => h.ticker === item.ticker);
 
     return (
         <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}
@@ -23,12 +24,13 @@ export default function NewsScreen({ onShowToast }) {
                     </Text>
                 </View>
                 <Text style={styles.personalizedSub}>
-                    Curated based on your holdings, strategy, and risk profile
+                    Sorted by what you hold
                 </Text>
             </View>
 
             {/* News */}
-            <NewsFeed items={aiNewsItems} onShowToast={onShowToast} />
+            <NewsFeed title="Signal" items={newsItems.filter(isSignal)} onSelect={onSelect} />
+            <NewsFeed title="Noise" items={newsItems.filter((item) => !isSignal(item))} onSelect={onSelect} />
 
             <View style={{ height: 80 }} />
         </ScrollView>

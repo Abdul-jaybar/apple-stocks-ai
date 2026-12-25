@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Animated, Text, StyleSheet, View, Platform } from 'react-native';
 import { colors, typography, spacing, borderRadius } from '../styles/theme';
 
